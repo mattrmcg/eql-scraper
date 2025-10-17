@@ -90,6 +90,35 @@ func (ds *DataService) InsertFactValue(ctx context.Context, factVal models.FactV
 	return nil
 }
 
+// Bulk insert a collection of fact valuex
+func (ds *DataService) BulkInsertFactValues(ctx context.Context, factVals []models.FactValue) error {
+	if len(factVals) == 0 {
+		return nil
+	}
+
+	valueStrings := make([]string, 0, len(factVals))
+	valueArgs := make([]interface{}, 0, len(factVals)*6)
+
+	for i, fv := range factVals {
+		// Generate($1, $2, $3, $4, $5, $6), ($7, $8, $9, ...) etc.
+		n := i*6 + 1
+		valueStrings = append(valueStrings, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d)", n, n+1, n+2, n+3, n+4, n+5))
+		valueArgs = append(valueArgs, fv.CompanyID, fv.FactDefID, fv.FilingYear, fv.FilingPeriod, fv.FormType, fv.Val)
+	}
+
+	stmt := fmt.Sprintf(`
+		INSERT INTO fact_values (company_id, fact_definition_id, filing_year, filing_period, form_type, val)
+		VALUES %s
+		ON CONFLICT DO NOTHING
+	`, strings.Join(valueStrings, ","))
+
+	_, err := ds.db.Exec(ctx, stmt, valueArgs...)
+	if err != nil {
+		return fmt.Errorf("bulk fact value insert error: %v", err)
+	}
+	return nil
+}
+
 func normalizeCIK(cik string) string {
 	return strings.TrimLeft(cik, "0")
 }

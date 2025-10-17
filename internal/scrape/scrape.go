@@ -65,6 +65,7 @@ func ScrapeCIK(cik string, companyID int64, db *pgxpool.Pool, client *http.Clien
 	if err != nil {
 		return err
 	}
+	var factValList []models.FactValue
 
 	// iterate throught dei facts
 	for factName, fact := range scrapeJSON.Facts.DEI {
@@ -90,10 +91,7 @@ func ScrapeCIK(cik string, companyID int64, db *pgxpool.Pool, client *http.Clien
 						FormType:     factVal.Form,
 						Val:          valStr,
 					}
-					err := ds.InsertFactValue(context.Background(), fact)
-					if err != nil {
-						return err
-					}
+					factValList = append(factValList, fact)
 				}
 			}
 		}
@@ -122,13 +120,15 @@ func ScrapeCIK(cik string, companyID int64, db *pgxpool.Pool, client *http.Clien
 						FormType:     factVal.Form,
 						Val:          valStr,
 					}
-					err := ds.InsertFactValue(context.Background(), fact)
-					if err != nil {
-						return err
-					}
+					factValList = append(factValList, fact)
 				}
 			}
 		}
+	}
+
+	err = ds.BulkInsertFactValues(context.Background(), factValList)
+	if err != nil {
+		return err
 	}
 
 	time.Sleep(150 * time.Millisecond) // precaution to avoid hitting SEC's rate limit
