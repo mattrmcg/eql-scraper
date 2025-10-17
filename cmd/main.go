@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/mattrmcg/eql-scraper/internal/db"
 	"github.com/mattrmcg/eql-scraper/internal/scrape"
@@ -29,12 +30,22 @@ func main() {
 	scraper := scrape.NewScraper(pool, client, ds)
 
 	if *cik == "" {
-		cikList, err := ds.GetAllFilingEntities(context.Background())
+		entityList, err := ds.GetAllFilingEntities(context.Background())
 		if err != nil {
 			log.Fatal(err)
 		}
 
-		fmt.Println(len(cikList))
+		var errCIKs []string // ciks that produce errors
+		startTime := time.Now()
+		for _, ent := range entityList {
+			err := scraper.ScrapeCIK(ent.CIK, ent.ID)
+			if err != nil {
+				errCIKs = append(errCIKs, ent.CIK)
+			}
+		}
+
+		fmt.Printf("Scraped %d entities. %s elapsed\n", len(entityList), time.Since(startTime).String())
+		fmt.Printf("Errored CIKs: %v", errCIKs)
 
 	} else {
 
