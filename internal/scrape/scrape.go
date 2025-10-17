@@ -13,6 +13,13 @@ import (
 	"github.com/mattrmcg/eql-scraper/internal/services/data"
 )
 
+type Scraper struct {
+	factDefCache map[string]int64 // fact definition cache (to minimize fact definition inserts)
+	db           *pgxpool.Pool
+	client       *http.Client
+	ds           *data.DataService
+}
+
 type CIKFactsJSON struct {
 	CIK        int    `json:"cik"`
 	EntityName string `json:"entityName"`
@@ -39,8 +46,14 @@ type FactValue struct {
 	Frame string      `json:"frame,omitempty"`
 }
 
+func NewScraper(db *pgxpool.Pool, client *http.Client, ds *data.DataService) *Scraper {
+	newScraper := &Scraper{db: db, client: client, ds: ds}
+	newScraper.factDefCache = make(map[string]int64)
+	return newScraper
+}
+
 // Scrape all relevant fact definitions and fact values from a single CIK
-func ScrapeCIK(cik string, companyID int64, db *pgxpool.Pool, client *http.Client, ds *data.DataService) error {
+func (scraper *Scraper) ScrapeCIK(cik string, companyID int64) error {
 	startTime := time.Now()
 	fmt.Printf("Scraping %s...\n", cik)
 
@@ -52,7 +65,7 @@ func ScrapeCIK(cik string, companyID int64, db *pgxpool.Pool, client *http.Clien
 
 	req.Header.Set("User-Agent", "Equitalytics.net matt.r.mcguire@icloud.com")
 
-	resp, err := client.Do(req)
+	resp, err := scraper.client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -65,16 +78,22 @@ func ScrapeCIK(cik string, companyID int64, db *pgxpool.Pool, client *http.Clien
 	if err != nil {
 		return err
 	}
-	var factValList []models.FactValue
+
+	var factValList []models.FactValue // list of scraped values for bulk insert
 
 	// iterate throught dei facts
 	for factName, fact := range scrapeJSON.Facts.DEI {
 
-		// Insert DEI fact definition to fact_definitions table
-		factDef := models.FactDefinition{FactName: factName, Label: fact.Label, Description: fact.Description, Category: "dei"}
-		factDefId, err := ds.InsertFactDefinition(context.Background(), factDef)
-		if err != nil {
-			return err
+		key := factName + "|" + fact.Label + "|" + fact.Description + "|" + "dei"
+		factDefId, ok := scraper.factDefCache[key]
+		if !ok {
+			// Insert DEI fact definition to fact_definitions table
+			factDef := models.FactDefinition{FactName: factName, Label: fact.Label, Description: fact.Description, Category: "dei"}
+			factDefId, err = scraper.ds.InsertFactDefinition(context.Background(), factDef)
+			if err != nil {
+				return err
+			}
+			scraper.factDefCache[key] = factDefId
 		}
 
 		for _, factValues := range fact.Units {
@@ -100,11 +119,17 @@ func ScrapeCIK(cik string, companyID int64, db *pgxpool.Pool, client *http.Clien
 	// iterate through usgaap facts
 	for factName, fact := range scrapeJSON.Facts.USGAAP {
 
-		// Insert USGAAP fact definition to fact_definitions table
-		factDef := models.FactDefinition{FactName: factName, Label: fact.Label, Description: fact.Description, Category: "usgaap"}
-		factDefId, err := ds.InsertFactDefinition(context.Background(), factDef)
-		if err != nil {
-			return err
+		// check fact definition cache before inserting
+		key := factName + "|" + fact.Label + "|" + fact.Description + "|" + "usgaap"
+		factDefId, ok := scraper.factDefCache[key]
+		if !ok {
+			// Insert USGAAP fact definition to fact_definitions table
+			factDef := models.FactDefinition{FactName: factName, Label: fact.Label, Description: fact.Description, Category: "usgaap"}
+			factDefId, err = scraper.ds.InsertFactDefinition(context.Background(), factDef)
+			if err != nil {
+				return err
+			}
+			scraper.factDefCache[key] = factDefId
 		}
 
 		for _, factValues := range fact.Units {
@@ -126,7 +151,7 @@ func ScrapeCIK(cik string, companyID int64, db *pgxpool.Pool, client *http.Clien
 		}
 	}
 
-	err = ds.BulkInsertFactValues(context.Background(), factValList)
+	err = scraper.ds.BulkInsertFactValues(context.Background(), factValList)
 	if err != nil {
 		return err
 	}

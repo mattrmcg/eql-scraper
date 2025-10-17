@@ -26,6 +26,8 @@ func main() {
 
 	client := &http.Client{}
 
+	scraper := scrape.NewScraper(pool, client, ds)
+
 	if *cik == "" {
 		cikList, err := ds.GetAllFilingEntities(context.Background())
 		if err != nil {
@@ -43,7 +45,7 @@ func main() {
 			log.Fatal(err)
 		}
 
-		err = scrape.ScrapeCIK(*cik, entity.ID, pool, client, ds)
+		err = scraper.ScrapeCIK(*cik, entity.ID)
 		if err != nil {
 			log.Fatal(err)
 		}
